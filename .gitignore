@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+
+# Secrets and environment
+.env
+.env.*
+*.key
+*.pem
+credentials.json
+
+# Renders and output
+renders/
+out/
+output/
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.webm
+*.gif
+
+# Media assets
+media/
+assets/private/
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.bmp
+*.wav
+*.mp3
+*.ogg
+*.flac
+*.aac
+*.m4a
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
