@@ -17,3 +17,13 @@ Cel is a headless, GPL-3.0-or-later anime animation program for AI agents.
 
 ## Tests
 Run `python -m unittest discover -s tests`.
+
+## Drawing (works now)
+`python -m cel draw scene.cel out.png` (tests: `python -m unittest discover -s tests`)
+
+    canvas W H #bg
+    ink|pencil|marker|air size= color= alpha= taper=in,out mirror=X  x,y[,pressure] ...
+    fill color= to= line= width= soft= alpha= mirror=X  x,y ... (3+ points; x,y,0 = sharp)
+    shade color= alpha= soft=  x,y ...   (clipped to the last fill)
+    layer alpha= blend=normal|multiply|screen|add
+Example: examples/brushes.cel

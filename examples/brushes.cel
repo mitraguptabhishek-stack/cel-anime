@@ -1,0 +1,21 @@
+canvas 1200 760 #f6f1e7
+// four brushes
+ink    size=26 60,110 220,60 380,150 540,90
+pencil size=26 color=#3a3440 660,110 820,60 980,150 1140,90
+marker size=40 color=#e8735a 60,240 220,200 380,270 540,220
+air    size=60 color=#4d7cff 660,240 820,200 980,270 1140,220
+// pressure: x,y,pressure
+ink size=44 taper=0,0 60,360,0.1 200,330,1 340,390,0.15 480,340,0.9 560,370,0.1
+// cel shape: flat colour, clipped shadow, light, line
+layer
+fill color=#ffd9bf line=#2a1a22 width=5 180,450 300,480 310,590 200,700 90,600 90,490
+shade color=#e59c85 260,440 340,450 340,720 190,720 270,610
+shade color=#ffffff alpha=0.6 soft=14 110,490 170,480 140,560
+// mirrored hair lock and gradient
+layer
+fill color=#4a3a66 to=#120e1c line=#0b0810 width=4 mirror=600 470,450 590,480 560,590 500,690,0 505,590 440,520
+ink size=7 color=#b79be0 mirror=600 490,480 535,510 535,570
+layer blend=multiply
+fill color=#b9a7e8 soft=20 780,460 1120,460 1120,700 780,700
+layer blend=add
+air size=90 color=#ffb347 820,660 950,580 1090,500

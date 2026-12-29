@@ -1,0 +1,30 @@
+canvas 1200 840 #f6f1e7
+// Stage 1 showcase: 4 engines (stamp, smudge, bristle, spray), 12 presets, custom derived brush
+
+// Row 1: stamp presets (gpen, maru, pencil, charcoal)
+gpen     size=18 60,90,0.3 200,55,1 360,115,0.85 520,70,0.2
+maru     size=10 60,155,0.1 210,125,0.9 370,175,0.5 520,140,0.1
+pencil   size=14 660,90,0.4 810,55,0.95 970,115,0.8 1130,75,0.3
+charcoal size=30 660,165,0.5 820,130,1 980,185,0.7 1130,150,0.35
+
+// Row 2: marker, airbrush, custom derived brush
+marker   size=34 color=#e8735a 60,260 240,220 400,285 540,245
+airbrush size=74 color=#4d7cff 660,265,0.4 820,225,1 980,290,0.85 1130,245,0.3
+brush anime_ink from=gpen size=16 color=#3a1f5d texture=hatch tex_depth=0.45 p_size=0:0.15,0.45:1,1:0.1
+use anime_ink 60,345,0.15 240,315,0.95 400,370,0.85 540,330,0.1
+
+// Row 3: smudge engine over painted bands (smear + blender)
+fill color=#d64550 80,430 340,430 340,560 80,560
+fill color=#f4d35e 340,430 600,430 600,560 340,560
+fill color=#2b59c3 600,430 860,430 860,560 600,560
+fill color=#419d78 860,430 1120,430 1120,560 860,560
+smear   size=46 150,470,0.9 350,490,1 570,465,0.95 790,485,0.9
+blender size=52 460,530,0.9 660,520,1 870,535,0.9 1060,515,0.85
+
+// Row 4: bristle engine (oil + drybrush)
+oil      size=38 color=#2a4d8f 80,645,0.6 250,610,1 430,660,0.9 560,625,0.5
+drybrush size=34 color=#5c2b29 660,645,0.8 830,615,1 1000,665,0.75 1130,630,0.5
+
+// Row 5: spray engine (splatter + stars)
+splatter size=66 color=#d94e6f 80,760,0.7 260,730,1 440,775,0.8 550,745,0.5
+stars    size=70 color=#f5a623 660,760,0.8 840,735,1 1010,775,0.9 1130,745,0.6
