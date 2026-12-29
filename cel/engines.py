@@ -213,10 +213,10 @@ def _stroke_bounds(samples, spec):
     return skia.Rect.MakeLTRB(min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad)
 
 
-def _sample_surface_rgb(buf, bw, bh, ox, oy, cx, cy, rad):
+def _sample_surface_rgb(buf, bw, bh, ox, oy, cx, cy, rad, scale=RENDER_SCALE):
     """Average RGB in a small square around (cx, cy) from a cropped RGBA buffer."""
-    sx, sy = cx * RENDER_SCALE - ox, cy * RENDER_SCALE - oy
-    r_int = max(1, int(rad * RENDER_SCALE))
+    sx, sy = cx * scale - ox, cy * scale - oy
+    r_int = max(1, int(rad * scale))
     x0, x1 = max(0, int(sx) - r_int), min(bw, int(sx) + r_int + 1)
     y0, y1 = max(0, int(sy) - r_int), min(bh, int(sy) + r_int + 1)
     if x1 <= x0 or y1 <= y0:
@@ -237,16 +237,16 @@ def _sample_surface_rgb(buf, bw, bh, ox, oy, cx, cy, rad):
     return (tr / cnt, tg / cnt, tb / cnt)
 
 
-def _snapshot_rgba(surface, bounds=None):
+def _snapshot_rgba(surface, bounds=None, scale=RENDER_SCALE):
     """Read RGBA pixels only inside `bounds` (user coordinates) for speed & low RAM."""
     if surface is None:
         return None, 0, 0, 0, 0
     sw, sh = surface.width(), surface.height()
     if bounds is not None:
-        x0 = max(0, int(bounds.left() * RENDER_SCALE))
-        y0 = max(0, int(bounds.top() * RENDER_SCALE))
-        x1 = min(sw, int(math.ceil(bounds.right() * RENDER_SCALE)))
-        y1 = min(sh, int(math.ceil(bounds.bottom() * RENDER_SCALE)))
+        x0 = max(0, int(bounds.left() * scale))
+        y0 = max(0, int(bounds.top() * scale))
+        x1 = min(sw, int(math.ceil(bounds.right() * scale)))
+        y1 = min(sh, int(math.ceil(bounds.bottom() * scale)))
     else:
         x0, y0, x1, y1 = 0, 0, sw, sh
     bw, bh = max(1, x1 - x0), max(1, y1 - y0)
@@ -284,14 +284,15 @@ def _stroke_stamp(canvas, spec, samples, dabs, rng, tex_shader):
     _apply_texture_mask(canvas, tex_shader)
 
 
-def _stroke_smudge(canvas, surface, spec, bounds, dabs, rng, tex_shader):
-    buf, bw, bh, ox, oy = _snapshot_rgba(surface, bounds)
+def _stroke_smudge(canvas, surface, spec, bounds, dabs, rng, tex_shader, under_surface=None, scale=RENDER_SCALE):
+    src = surface if (spec.sample == "layer" or under_surface is None) else under_surface
+    buf, bw, bh, ox, oy = _snapshot_rgba(src, bounds, scale=scale)
     fg = _hex_rgb(spec.color)
     carry = None
     for x, y, pr, ang_tan, _ in dabs:
         r = max(0.8, spec.size * eval_curve(spec.p_size, pr) * 0.5)
         sample_rad = max(2.0, spec.size * spec.smudge_radius * 0.5)
-        under = _sample_surface_rgb(buf, bw, bh, ox, oy, x, y, sample_rad) if buf is not None else None
+        under = _sample_surface_rgb(buf, bw, bh, ox, oy, x, y, sample_rad, scale=scale) if buf is not None else None
         if spec.smudge_mode == "smear":
             if under is not None:
                 if carry is None:
@@ -315,9 +316,9 @@ def _stroke_smudge(canvas, surface, spec, bounds, dabs, rng, tex_shader):
     _apply_texture_mask(canvas, tex_shader)
 
 
-def _stroke_bristle(canvas, surface, spec, bounds, samples, rng, tex_shader):
+def _stroke_bristle(canvas, surface, spec, bounds, samples, rng, tex_shader, scale=RENDER_SCALE):
     """Unified overlapping brush body with thin streaks only at edges and tail."""
-    buf, bw, bh, ox, oy = _snapshot_rgba(surface, bounds) if spec.soak > 0 else (None, 0, 0, 0, 0)
+    buf, bw, bh, ox, oy = _snapshot_rgba(surface, bounds, scale=scale) if spec.soak > 0 else (None, 0, 0, 0, 0)
     fg = _hex_rgb(spec.color)
     n = spec.bristles
     total_len = sum(math.dist(a[:2], b[:2]) for a, b in zip(samples, samples[1:])) or 1.0
@@ -358,7 +359,7 @@ def _stroke_bristle(canvas, surface, spec, bounds, samples, rng, tex_shader):
         phase = rng.uniform(0.0, 2.0 * math.pi)
         base_col = fg
         if buf is not None:
-            s0 = _sample_surface_rgb(buf, bw, bh, ox, oy, samples[0][0], samples[0][1], spec.size * 0.35)
+            s0 = _sample_surface_rgb(buf, bw, bh, ox, oy, samples[0][0], samples[0][1], spec.size * 0.35, scale=scale)
             if s0 is not None:
                 base_col = tuple(round(fg[i] * (1.0 - spec.soak) + s0[i] * spec.soak) for i in range(3))
         hex_col = f"#{base_col[0]:02x}{base_col[1]:02x}{base_col[2]:02x}"
@@ -412,7 +413,7 @@ def _stroke_spray(canvas, spec, dabs, rng, tex_shader):
     _apply_texture_mask(canvas, tex_shader)
 
 
-def draw_stroke(canvas, surface, spec, points, seed):
+def draw_stroke(canvas, surface, spec, points, seed, under_surface=None, scale=RENDER_SCALE):
     """Render one stroke using any of the 4 engines, deterministically."""
     rng = random.Random(seed)
     pts = stabilize_points(points, spec.stabilize)
@@ -430,9 +431,9 @@ def draw_stroke(canvas, surface, spec, points, seed):
         elif spec.engine == "smudge":
             sp = min(spec.spacing, 0.06)
             dabs = _resample_dabs(samples, spec.size, sp, spec.taper_in, spec.taper_out)
-            _stroke_smudge(canvas, surface, spec, bounds, dabs, rng, tex_shader)
+            _stroke_smudge(canvas, surface, spec, bounds, dabs, rng, tex_shader, under_surface, scale=scale)
         elif spec.engine == "bristle":
-            _stroke_bristle(canvas, surface, spec, bounds, samples, rng, tex_shader)
+            _stroke_bristle(canvas, surface, spec, bounds, samples, rng, tex_shader, scale=scale)
         else:  # spray
             dabs = _resample_dabs(samples, spec.size, spec.spacing, spec.taper_in, spec.taper_out)
             _stroke_spray(canvas, spec, dabs, rng, tex_shader)

@@ -9,7 +9,8 @@ import skia
 
 BRUSHES = ("ink", "pencil", "marker", "air")
 BLENDS = {"normal": skia.BlendMode.kSrcOver, "multiply": skia.BlendMode.kMultiply,
-          "screen": skia.BlendMode.kScreen, "add": skia.BlendMode.kPlus}
+          "screen": skia.BlendMode.kScreen, "add": skia.BlendMode.kPlus,
+          "overlay": skia.BlendMode.kOverlay}
 
 
 class CelError(Exception):
@@ -267,127 +268,9 @@ def parse_points(tokens, need):
     return points
 
 
-def render(source):
-    """Render drawing text to a skia.Image (3x supersampled and downscaled)."""
-    from .brushes import PRESETS, apply_options, parse_brush_line
-    from .engines import draw_stroke
+def render(source, cache=None, scale=RENDER_SCALE, export_dir=None):
+    """Render drawing text to a skia.Image via the Stage 2 layer compositor."""
+    from .layers import render_layers
 
-    surface = None
-    out_w = out_h = 0
-    clip = None          # last fill: shade and light stay inside it
-    layer_open = False
-    registry = dict(PRESETS)
-    for number, line in enumerate(source.splitlines(), 1):
-        try:
-            words = shlex.split(line)
-            if not words or words[0].startswith("//"):
-                continue
-            cmd, rest = words[0], words[1:]
-            opt = dict(w.split("=", 1) for w in rest if "=" in w)
-            args = [w for w in rest if "=" not in w]
-            if cmd == "brush":
-                parse_brush_line(line, registry=registry, line_no=number)
-                continue
-            if cmd == "canvas":
-                out_w, out_h = int(args[0]), int(args[1])
-                surface = skia.Surface(out_w * RENDER_SCALE, out_h * RENDER_SCALE)
-                canvas = surface.getCanvas()
-                canvas.scale(RENDER_SCALE, RENDER_SCALE)
-                canvas.clear(color(args[2] if len(args) > 2 else "#ffffff"))
-                continue
-            if surface is None:
-                raise CelError("start with: canvas WIDTH HEIGHT #colour")
-            if cmd == "layer":
-                if layer_open:
-                    canvas.restore()
-                if opt.get("blend", "normal") not in BLENDS:
-                    raise CelError(f"blend must be one of {' '.join(BLENDS)}")
-                paint = skia.Paint(BlendMode=BLENDS[opt.get("blend", "normal")])
-                paint.setAlphaf(float(opt.get("alpha", 1)))
-                canvas.saveLayer(None, paint)
-                layer_open, clip = True, None
-                continue
-            mirror = float(opt["mirror"]) if "mirror" in opt else None
-            if cmd == "use":
-                if not args:
-                    raise CelError("use needs a brush name")
-                bname, pt_args = args[0], args[1:]
-                if bname not in registry:
-                    raise CelError(f"unknown brush '{bname}'")
-                spec = apply_options(registry[bname], opt)
-                sets = [parse_points(pt_args, 2)]
-                if mirror is not None:
-                    sets.append([(2 * mirror - x, y, p) for x, y, p in sets[0]])
-                for idx, points in enumerate(sets):
-                    draw_stroke(canvas, surface, spec, points, seed=number * 31 + idx)
-                continue
-            if cmd in BRUSHES:
-                sets = [parse_points(args, 2)]
-            elif cmd in registry:
-                spec = apply_options(registry[cmd], opt)
-                sets = [parse_points(args, 2)]
-                if mirror is not None:
-                    sets.append([(2 * mirror - x, y, p) for x, y, p in sets[0]])
-                for idx, points in enumerate(sets):
-                    draw_stroke(canvas, surface, spec, points, seed=number * 31 + idx)
-                continue
-            elif cmd in ("fill", "shade"):
-                sets = [parse_points(args, 3)]
-            else:
-                raise CelError(f"unknown command '{cmd}'")
-            if mirror is not None:
-                sets.append([(2 * mirror - x, y, p) for x, y, p in sets[0]])
-            if cmd in BRUSHES:
-                for points in sets:
-                    stroke(canvas, cmd, points, opt, seed=number)
-                continue
-            paths = [shape_path(points) for points in sets]
-            paint = skia.Paint(AntiAlias=True, Color=color(opt.get("color", "#888888"),
-                                                           float(opt.get("alpha", 1))))
-            if "to" in opt:  # gradient from color (top) to 'to' (bottom)
-                ys = [p[1] for points in sets for p in points]
-                paint.setShader(skia.GradientShader.MakeLinear(
-                    [(0, min(ys)), (0, max(ys))],
-                    [color(opt.get("color", "#888888")), color(opt["to"])]))
-            if "soft" in opt:
-                paint.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle,
-                                                             float(opt["soft"])))
-            if cmd == "shade":
-                if clip is None:
-                    raise CelError("shade needs a fill before it")
-                canvas.save()
-                canvas.clipPath(clip, doAntiAlias=True)
-                for path in paths:
-                    canvas.drawPath(path, paint)
-                canvas.restore()
-                continue
-            clip = skia.Path()
-            for path in paths:
-                canvas.drawPath(path, paint)
-                clip.addPath(path)
-                if "line" in opt:
-                    canvas.drawPath(path, skia.Paint(
-                        AntiAlias=True, Color=color(opt["line"]), Style=skia.Paint.kStroke_Style,
-                        StrokeWidth=float(opt.get("width", 4)), StrokeJoin=skia.Paint.kRound_Join))
-        except CelError as error:
-            raise CelError(f"line {number}: {error}") from None
-        except (ValueError, IndexError, KeyError) as error:
-            raise CelError(f"line {number}: bad or missing value ({error})") from None
-    if surface is None:
-        raise CelError("empty drawing")
-    if layer_open:
-        canvas.restore()
-    big = surface.makeImageSnapshot()
-    if RENDER_SCALE == 1:
-        return big
-    out_surface = skia.Surface(out_w, out_h)
-    out_canvas = out_surface.getCanvas()
-    sampling = skia.SamplingOptions(skia.CubicResampler.Mitchell())
-    out_canvas.drawImageRect(
-        big,
-        skia.Rect.MakeWH(big.width(), big.height()),
-        skia.Rect.MakeWH(out_w, out_h),
-        sampling,
-        skia.Paint(AntiAlias=True),
-    )
-    return out_surface.makeImageSnapshot()
+    img, _ = render_layers(source, cache=cache, scale=scale, export_dir=export_dir)
+    return img

@@ -1,0 +1,23 @@
+canvas 800 600 #070b1e
+// Stage 2 sample: glowing orb over a night sky
+
+layer sky
+fill color=#090f2b to=#1b2654 0,0,0 800,0,0 800,600,0 0,600,0
+stars size=46 color=#dbe8ff jitter_h=12 jitter_v=0.25 count=7 density=0.6 70,95 260,70 500,110 730,85
+stars size=34 color=#ffd9a0 jitter_h=10 jitter_v=0.2 count=5 density=0.55 120,240 670,210 740,360
+
+layer glow blend=add opacity=0.92 glow=40,#5ec8ff,0.95 blur=16
+circle 400 300 140 color=#48b8ff
+
+layer orb
+circle 400 300 135 color=#a7e8ff to=#2b77d8
+
+layer shadow clip=true blend=multiply opacity=0.62
+circle 445 335 150 color=#1b2a66 soft=26
+
+layer rim clip=true blend=screen opacity=0.94
+// Top-left highlight
+gpen size=12 color=#ffffff taper=0.35,0.45 278,330,0.35 288,238,1 368,180,0.95 452,188,0.25
+airbrush size=42 color=#e8f9ff opacity=0.88 320,235,0.7 358,215,1 392,222,0.5
+// Thin crescent rim light along lower-right edge
+gpen size=9 color=#7fe3ff taper=0.35,0.45 405,428,0.2 478,402,0.95 524,335,0.85 527,275,0.2

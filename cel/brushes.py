@@ -10,6 +10,7 @@ ENGINES = ("stamp", "smudge", "bristle", "spray")
 TIPS = ("round", "flat", "chisel", "star", "grain", "speck")
 TEXTURES = ("none", "paper", "grain", "canvas", "hatch")
 SMUDGE_MODES = ("smear", "dull")
+SAMPLE_MODES = ("all", "layer")
 SPRAY_DISTS = ("uniform", "center", "ring")
 NAMED_CURVES = ("linear", "soft", "hard", "flat", "s")
 
@@ -44,6 +45,7 @@ class BrushSpec:
     smudge_rate: float = 0.75
     color_rate: float = 0.25
     smudge_radius: float = 0.6
+    sample: str = "all"        # "all" (below + current) or "layer" (current only)
     # Bristle engine options
     bristles: int = 12
     spread: float = 1.0
@@ -71,7 +73,7 @@ _STR_KEYS = {
     "engine": "engine", "tip": "tip", "rot": "rotation", "rotation": "rotation",
     "texture": "texture", "tex": "texture", "color": "color",
     "p_size": "p_size", "p_opacity": "p_opacity", "p_flow": "p_flow",
-    "smudge_mode": "smudge_mode", "dist": "dist",
+    "smudge_mode": "smudge_mode", "sample": "sample", "dist": "dist",
 }
 
 
@@ -113,6 +115,8 @@ def _validate(spec):
         raise CelError(f"unknown texture '{spec.texture}', use {'/'.join(TEXTURES)}")
     if spec.smudge_mode not in SMUDGE_MODES:
         raise CelError(f"unknown smudge_mode '{spec.smudge_mode}', use smear/dull")
+    if spec.sample not in SAMPLE_MODES:
+        raise CelError(f"unknown sample '{spec.sample}', use all/layer")
     if spec.dist not in SPRAY_DISTS:
         raise CelError(f"unknown dist '{spec.dist}', use {'/'.join(SPRAY_DISTS)}")
     if spec.size <= 0:
