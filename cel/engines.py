@@ -7,7 +7,7 @@ import random
 
 import skia
 
-from .draw import RENDER_SCALE, outline, smooth, stabilize_points
+from .draw import RENDER_SCALE, outline, resolve_hex, smooth, stabilize_points
 
 _TEX_CACHE = {}
 
@@ -40,7 +40,7 @@ def eval_curve(spec, pressure):
 
 
 def _hex_rgb(text):
-    h = text.lstrip("#")
+    h = resolve_hex(text).lstrip("#")
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 

@@ -4,7 +4,7 @@
 from dataclasses import dataclass, replace
 import shlex
 
-from .draw import CelError
+from .draw import CelError, resolve_hex
 
 ENGINES = ("stamp", "smudge", "bristle", "spray")
 TIPS = ("round", "flat", "chisel", "star", "grain", "speck")
@@ -100,10 +100,7 @@ def validate_curve(spec):
 
 
 def validate_hex(text):
-    h = text.lstrip("#")
-    if len(h) != 6:
-        raise CelError(f"bad colour '{text}', use #rrggbb")
-    int(h, 16)
+    resolve_hex(text)
 
 
 def _validate(spec):
@@ -224,3 +221,13 @@ _PRESET_LINES = (
 PRESETS = {}
 for _line in _PRESET_LINES:
     parse_brush_line(_line, registry=PRESETS)
+
+
+def list_brushes():
+    """Return one short line per built-in brush preset and legacy brush."""
+    lines = []
+    for name, spec in PRESETS.items():
+        lines.append(f"{name}: {spec.engine} tip={spec.tip} size={spec.size:g} color={spec.color}")
+    for name in ("ink", "pencil", "marker", "air"):
+        lines.append(f"{name}: legacy stroke brush")
+    return lines

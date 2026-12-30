@@ -13,14 +13,45 @@ BLENDS = {"normal": skia.BlendMode.kSrcOver, "multiply": skia.BlendMode.kMultipl
           "overlay": skia.BlendMode.kOverlay}
 
 
+NAMED_COLORS = {
+    "violet": "#7c4dff",
+    "indigo": "#3949ab",
+    "blue": "#2b77d8",
+    "green": "#419d78",
+    "yellow": "#ffd166",
+    "orange": "#f4a261",
+    "red": "#e04f5f",
+    "black": "#111111",
+    "white": "#ffffff",
+    "grey": "#888888",
+    "brown": "#5a3a1f",
+    "cream": "#f6f1e7",
+    "skin": "#e8d9c6",
+    "skin_shadow": "#b89b87",
+}
+
+
 class CelError(Exception):
     pass
 
 
-def color(text, alpha=1.0):
-    h = text.lstrip("#")
+def resolve_hex(text):
+    """Resolve a named colour or #rrggbb string to lowercase #rrggbb."""
+    key = text.strip().lower()
+    if key in NAMED_COLORS:
+        return NAMED_COLORS[key]
+    h = key.lstrip("#")
     if len(h) != 6:
-        raise CelError(f"bad colour '{text}', use #rrggbb")
+        raise CelError(f"bad colour '{text}', use #rrggbb or a colour name")
+    try:
+        int(h, 16)
+    except ValueError:
+        raise CelError(f"bad colour '{text}', use #rrggbb or a colour name") from None
+    return f"#{h}"
+
+
+def color(text, alpha=1.0):
+    h = resolve_hex(text).lstrip("#")
     r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
     return skia.Color(r, g, b, round(255 * max(0, min(1, alpha))))
 
