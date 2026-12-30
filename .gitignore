@@ -32,7 +32,10 @@ output/
 # Media assets
 media/
 assets/private/
+examples/private/
+cel/parts/_base/
 *.png
+!cel/parts/**/*.png
 *.jpg
 *.jpeg
 *.webp

@@ -1,0 +1,4 @@
+// --- BACK ---
+image $parts_dir/hair/messy_short_back.png w=600 h=800 tint=$hair_color,grad
+// --- FRONT ---
+image $parts_dir/hair/messy_short_front.png w=600 h=800 tint=$hair_color,grad

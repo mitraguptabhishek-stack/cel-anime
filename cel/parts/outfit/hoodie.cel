@@ -1,0 +1,1 @@
+image $parts_dir/outfit/hoodie.png w=600 h=800 tint=$outfit_color,grad

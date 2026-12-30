@@ -53,7 +53,7 @@ def _parse_tint(opt):
 @dataclass
 class LayerNode:
     name: str
-    kind: str = "layer"            # "layer" | "group" | "mask"
+    kind: str = "layer"            # "layer" | "group" | "union" | "mask" | "reference"
     order: int = 0
     seq: int = 0
     hidden: bool = False
@@ -67,9 +67,17 @@ class LayerNode:
     tint: str | None = None
     tint_alpha: float = 0.0
     commands: list = field(default_factory=list)   # (line_no, cmd, args, opt, raw_line)
-    children: list = field(default_factory=list)   # nested LayerNode (for groups)
+    children: list = field(default_factory=list)   # nested LayerNode (for groups/unions)
     mask: "LayerNode | None" = None
     implicit: bool = False
+    # Union outer-silhouette options
+    color: str | None = None
+    to_color: str | None = None
+    line_color: str | None = None
+    line_width: float = 5.0
+    # Reference layer options (never exported)
+    ref_path: str | None = None
+    ref_rect: tuple | None = None  # (x, y, w, h) optional
 
 
 class LayerCache:
@@ -113,11 +121,130 @@ def _build_node(kind, name, opt, seq, line_no, implicit=False):
         opacity=opacity, blend=blend, clip=clip, blur=blur,
         glow=glow, glow_color=glow_color, glow_alpha=glow_alpha,
         tint=tint, tint_alpha=tint_alpha, implicit=implicit,
+        color=opt.get("color"),
+        to_color=opt.get("to"),
+        line_color=opt.get("line"),
+        line_width=float(opt.get("width", 5.0)),
     )
+
+
+def parse_bezier_path(tokens):
+    """Parse M/L/Q/C/Z tokens into (skia.Path, closed, approx_points)."""
+    path = skia.Path()
+    pts = []
+    closed = False
+    i = 0
+
+    def xy(tok):
+        vals = [float(v) for v in tok.split(",")]
+        if len(vals) not in (2, 3):
+            raise CelError(f"bezier point '{tok}' must be x,y or x,y,p")
+        return vals[0], vals[1], (vals[2] if len(vals) == 3 else 1.0)
+
+    if not tokens:
+        raise CelError("bezier needs path commands (M/L/Q/C/Z)")
+    cx = cy = 0.0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in ("M", "m"):
+            x, y, p = xy(tokens[i + 1])
+            path.moveTo(x, y)
+            pts.append((x, y, p))
+            cx, cy = x, y
+            i += 2
+        elif tok in ("L", "l"):
+            x, y, p = xy(tokens[i + 1])
+            path.lineTo(x, y)
+            pts.append((x, y, p))
+            cx, cy = x, y
+            i += 2
+        elif tok in ("Q", "q"):
+            qx, qy, _ = xy(tokens[i + 1])
+            x, y, p = xy(tokens[i + 2])
+            path.quadTo(qx, qy, x, y)
+            p0 = pts[-1] if pts else (cx, cy, 1.0)
+            for k in range(1, 13):
+                t = k / 12.0
+                mt = 1.0 - t
+                pts.append((mt * mt * p0[0] + 2 * mt * t * qx + t * t * x,
+                            mt * mt * p0[1] + 2 * mt * t * qy + t * t * y,
+                            p0[2] + (p - p0[2]) * t))
+            cx, cy = x, y
+            i += 3
+        elif tok in ("C", "c"):
+            x1, y1, _ = xy(tokens[i + 1])
+            x2, y2, _ = xy(tokens[i + 2])
+            x, y, p = xy(tokens[i + 3])
+            path.cubicTo(x1, y1, x2, y2, x, y)
+            p0 = pts[-1] if pts else (cx, cy, 1.0)
+            for k in range(1, 17):
+                t = k / 16.0
+                mt = 1.0 - t
+                pts.append((mt**3 * p0[0] + 3 * mt**2 * t * x1 + 3 * mt * t**2 * x2 + t**3 * x,
+                            mt**3 * p0[1] + 3 * mt**2 * t * y1 + 3 * mt * t**2 * y2 + t**3 * y,
+                            p0[2] + (p - p0[2]) * t))
+            cx, cy = x, y
+            i += 4
+        elif tok in ("Z", "z"):
+            path.close()
+            closed = True
+            i += 1
+        else:
+            raise CelError(f"unknown bezier token '{tok}', use M/L/Q/C/Z")
+    return path, closed, pts
+
+
+def _shape_path_from_cmd(cmd, args, opt):
+    """Build a list of skia.Path objects for fill/circle/ellipse/bezier commands."""
+    mirror = float(opt["mirror"]) if "mirror" in opt else None
+    if cmd == "fill":
+        sets = [parse_points(args, 3)]
+        if mirror is not None:
+            sets.append([(2 * mirror - x, y, p) for x, y, p in sets[0]])
+        return [shape_path(pts) for pts in sets], sets
+    if cmd in ("circle", "ellipse"):
+        if cmd == "circle":
+            cx, cy, rad = float(args[0]), float(args[1]), float(args[2])
+            if rad <= 0:
+                raise CelError("circle radius must be > 0")
+            rx, ry = rad, rad
+        else:
+            cx, cy, rx, ry = float(args[0]), float(args[1]), float(args[2]), float(args[3])
+            if rx <= 0 or ry <= 0:
+                raise CelError("ellipse rx and ry must be > 0")
+        centers = [(cx, cy)]
+        if mirror is not None:
+            centers.append((2 * mirror - cx, cy))
+        rot = float(opt.get("rot", 0.0))
+        paths = []
+        for mx, my in centers:
+            p = skia.Path()
+            p.addOval(skia.Rect.MakeLTRB(mx - rx, my - ry, mx + rx, my + ry))
+            if rot:
+                mat = skia.Matrix()
+                mat.setRotate(rot, mx, my)
+                p.transform(mat)
+            paths.append(p)
+        return paths, None
+    if cmd == "bezier":
+        path, closed, pts = parse_bezier_path(args)
+        paths = [path]
+        if mirror is not None:
+            mp = skia.Path(path)
+            mat = skia.Matrix()
+            mat.setScale(-1, 1)
+            mat.postTranslate(2 * mirror, 0)
+            mp.transform(mat)
+            paths.append(mp)
+        return paths, (closed, pts)
+    return None, None
 
 
 def parse_document(source):
     """Parse a .cel source into (width, height, bg_color, brushes, root_layers)."""
+    from .character import expand_characters
+
+    source = expand_characters(source)
     width = height = 0
     bg = "#ffffff"
     has_canvas = False
@@ -135,8 +262,11 @@ def parse_document(source):
 
     for line_no, line in enumerate(source.splitlines(), 1):
         try:
+            stripped = line.lstrip()
+            if not stripped or stripped.startswith("//"):
+                continue
             words = shlex.split(line)
-            if not words or words[0].startswith("//"):
+            if not words:
                 continue
             cmd, rest = words[0], words[1:]
             opt = dict(w.split("=", 1) for w in rest if "=" in w)
@@ -152,6 +282,17 @@ def parse_document(source):
                 continue
             if not has_canvas:
                 raise CelError("start with: canvas WIDTH HEIGHT #colour")
+            if cmd == "reference":
+                if not args:
+                    raise CelError("reference needs an image path")
+                seq += 1
+                ref = _build_node("reference", "reference", opt, seq, line_no)
+                ref.ref_path = args[0]
+                if "x" in opt or "y" in opt or "w" in opt or "h" in opt:
+                    ref.ref_rect = (float(opt.get("x", 0)), float(opt.get("y", 0)),
+                                    float(opt.get("w", width)), float(opt.get("h", height)))
+                stack[-1].children.append(ref)
+                continue
             if cmd == "group":
                 close_implicit()
                 seq += 1
@@ -159,6 +300,14 @@ def parse_document(source):
                 grp = _build_node("group", name, opt, seq, line_no)
                 stack[-1].children.append(grp)
                 stack.append(grp)
+                continue
+            if cmd == "union":
+                close_implicit()
+                seq += 1
+                name = args[0] if args else f"union_{seq}"
+                unode = _build_node("union", name, opt, seq, line_no)
+                stack[-1].children.append(unode)
+                stack.append(unode)
                 continue
             if cmd == "layer":
                 if active_mask:
@@ -192,6 +341,10 @@ def parse_document(source):
                     stack.pop()
                 else:
                     raise CelError("unexpected 'end'")
+                continue
+            # Inside a union block, attach shape commands directly to the union node.
+            if stack[-1].kind == "union":
+                stack[-1].commands.append((line_no, cmd, args, opt, line))
                 continue
             # Drawing command: attach to active mask, active layer, or implicit base layer.
             if active_mask:
@@ -279,6 +432,113 @@ def _draw_commands(node, w, h, scale, registry, under_surface=None):
                 for idx, pts in enumerate(sets):
                     draw_stroke(canvas, surface, spec, pts, seed=line_no * 31 + idx,
                                 under_surface=under_surface, scale=scale)
+                continue
+            if cmd == "image":
+                if not args:
+                    raise CelError("image needs a path")
+                img_path = args[0]
+                if not os.path.isabs(img_path) and not os.path.exists(img_path):
+                    raise CelError(f"image not found '{img_path}'")
+                im = skia.Image.open(img_path)
+                if im is None:
+                    raise CelError(f"cannot open image '{img_path}'")
+                ix = float(opt.get("x", 0))
+                iy = float(opt.get("y", 0))
+                iw = float(opt.get("w", w))
+                ih = float(opt.get("h", h))
+                paint = skia.Paint(AntiAlias=True)
+                paint.setAlphaf(max(0.0, min(1.0, float(opt.get("alpha", opt.get("opacity", 1.0))))))
+                if "tint" in opt:
+                    tparts = opt["tint"].split(",")
+                    tcol = tparts[0]
+                    tmode = tparts[1].lower() if len(tparts) >= 2 else "grad"
+                    if tmode == "multiply":
+                        paint.setColorFilter(skia.ColorFilters.Blend(color(tcol, 1.0), skia.BlendMode.kModulate))
+                    else:
+                        # Dark-to-light gradient map: keeps dark ink, rich cel shadow, true midtone, bright shine!
+                        tc = color(tcol, 1.0)
+                        tr, tg, tb = skia.ColorGetR(tc), skia.ColorGetG(tc), skia.ColorGetB(tc)
+                        # Lift pure black slightly so dark anime hair still shows shading & sheen.
+                        lum_t = 0.299 * tr + 0.587 * tg + 0.114 * tb
+                        if lum_t < 36:
+                            mid = (max(tr, 26), max(tg, 28), max(tb, 36))
+                            hi = (150, 156, 174)
+                            shd = (12, 13, 18)
+                        else:
+                            shd = (int(tr * 0.42), int(tg * 0.40), int(tb * 0.46))
+                            mid = (tr, tg, tb)
+                            hi = (int(tr * 0.42 + 255 * 0.58),
+                                  int(tg * 0.42 + 255 * 0.58),
+                                  int(tb * 0.42 + 255 * 0.58))
+                        ink = (14, 13, 18)
+                        knots = [(0.0, ink), (0.16, ink), (0.36, shd), (0.62, mid), (0.84, hi), (1.0, (245, 246, 250))]
+
+                        def _lut(ch):
+                            out_t = []
+                            for v in range(256):
+                                x = v / 255.0
+                                val = knots[-1][1][ch]
+                                for (x0, c0), (x1, c1) in zip(knots, knots[1:]):
+                                    if x <= x1:
+                                        u = (x - x0) / (x1 - x0) if x1 > x0 else 0.0
+                                        val = c0[ch] + (c1[ch] - c0[ch]) * u
+                                        break
+                                out_t.append(max(0, min(255, int(round(val)))))
+                            return out_t
+
+                        paint.setColorFilter(skia.TableColorFilter.MakeARGB(
+                            list(range(256)), _lut(0), _lut(1), _lut(2)
+                        ))
+                canvas.drawImageRect(
+                    im,
+                    skia.Rect.MakeWH(im.width(), im.height()),
+                    skia.Rect.MakeXYWH(ix, iy, iw, ih),
+                    skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kNone),
+                    paint,
+                )
+                continue
+            if cmd == "bezier":
+                paths, meta = _shape_path_from_cmd(cmd, args, opt)
+                closed, pts = meta
+                is_filled = opt.get("fill", "true" if closed else "false").lower() in _TRUE
+                if is_filled:
+                    paint = skia.Paint(AntiAlias=True, Color=color(opt.get("color", "#888888"),
+                                                                   float(opt.get("alpha", 1))))
+                    if "to" in opt:
+                        ys = [p[1] for p in pts]
+                        paint.setShader(skia.GradientShader.MakeLinear(
+                            [(0, min(ys)), (0, max(ys))],
+                            [color(opt.get("color", "#888888")), color(opt["to"])]))
+                    if "soft" in opt:
+                        paint.setMaskFilter(skia.MaskFilter.MakeBlur(
+                            skia.kNormal_BlurStyle, float(opt["soft"])))
+                    clip_path = skia.Path()
+                    for path in paths:
+                        canvas.drawPath(path, paint)
+                        clip_path.addPath(path)
+                        if "line" in opt:
+                            canvas.drawPath(path, skia.Paint(
+                                AntiAlias=True, Color=color(opt["line"]),
+                                Style=skia.Paint.kStroke_Style,
+                                StrokeWidth=float(opt.get("width", 4)),
+                                StrokeJoin=skia.Paint.kRound_Join,
+                                StrokeCap=skia.Paint.kRound_Cap))
+                else:
+                    # Open/tapered Bezier stroke using continuous smooth outline.
+                    from .draw import outline
+                    size = float(opt.get("size", opt.get("width", 6)))
+                    t_in, t_out = (float(v) for v in opt.get("taper", "0.25,0.35").split(","))
+                    col = color(opt.get("color", opt.get("line", "#1a1420")),
+                                float(opt.get("alpha", 1)))
+                    paint = skia.Paint(AntiAlias=True, Color=col)
+                    if "soft" in opt:
+                        paint.setMaskFilter(skia.MaskFilter.MakeBlur(
+                            skia.kNormal_BlurStyle, float(opt["soft"])))
+                    sets = [pts]
+                    if mirror is not None:
+                        sets.append([(2 * mirror - x, y, p) for x, y, p in pts])
+                    for pset in sets:
+                        canvas.drawPath(outline(pset, size, t_in, t_out), paint)
                 continue
             if cmd in ("circle", "ellipse"):
                 if cmd == "circle":
@@ -429,6 +689,50 @@ def _save_downscaled(img, out_w, out_h, path):
         f.write(bytes(data))
 
 
+def _render_union(node, w, h, scale):
+    """Merge child shape paths via Skia boolean union and stroke only outer silhouette."""
+    surf = skia.Surface(w * scale, h * scale)
+    c = surf.getCanvas()
+    c.scale(scale, scale)
+    c.clear(skia.Color(0, 0, 0, 0))
+    merged = skia.Path()
+    has_any = False
+    for line_no, cmd, args, opt, _ in node.commands:
+        try:
+            paths, _ = _shape_path_from_cmd(cmd, args, opt)
+            if paths is None:
+                raise CelError(f"union only accepts fill/circle/ellipse/bezier, got '{cmd}'")
+            for p in paths:
+                if not has_any:
+                    merged = skia.Path(p)
+                    has_any = True
+                else:
+                    res = skia.Op(merged, p, skia.PathOp.kUnion_PathOp)
+                    if res is not None:
+                        merged = res
+        except CelError as err:
+            raise CelError(f"line {line_no}: {err}") from None
+        except (ValueError, IndexError, KeyError) as err:
+            raise CelError(f"line {line_no}: bad or missing value ({err})") from None
+    if not has_any:
+        return surf.makeImageSnapshot()
+    if node.color is not None:
+        fp = skia.Paint(AntiAlias=True, Color=color(node.color, 1.0))
+        if node.to_color is not None:
+            b = merged.computeTightBounds()
+            fp.setShader(skia.GradientShader.MakeLinear(
+                [(0, b.top()), (0, b.bottom())],
+                [color(node.color), color(node.to_color)]))
+        c.drawPath(merged, fp)
+    if node.line_color is not None:
+        sp = skia.Paint(AntiAlias=True, Color=color(node.line_color),
+                        Style=skia.Paint.kStroke_Style,
+                        StrokeWidth=node.line_width,
+                        StrokeJoin=skia.Paint.kRound_Join)
+        c.drawPath(merged, sp)
+    return surf.makeImageSnapshot()
+
+
 def _render_node(node, w, h, scale, registry, cache, under_surface=None):
     reg_sig = _registry_signature(registry)
     under_sig = ""
@@ -444,6 +748,8 @@ def _render_node(node, w, h, scale, registry, cache, under_surface=None):
 
     if node.kind == "group":
         raw = _composite_list(node.children, w, h, scale, registry, cache, bg=None)
+    elif node.kind == "union":
+        raw = _render_union(node, w, h, scale)
     else:
         raw = _draw_commands(node, w, h, scale, registry,
                              under_surface=under_surface if need_under else None)
@@ -463,7 +769,7 @@ def _composite_list(nodes, w, h, scale, registry, cache, bg=None, exports=None):
     ordered = sorted(nodes, key=lambda n: (n.order, n.seq))
     last_base_img = None
     for idx, node in enumerate(ordered):
-        if node.hidden:
+        if node.hidden or node.kind == "reference":
             continue
         img = _render_node(node, w, h, scale, registry, cache, under_surface=surf)
         if exports is not None:
@@ -508,6 +814,60 @@ def render_layers(source, cache=None, scale=RENDER_SCALE, export_dir=None):
         skia.SamplingOptions(skia.CubicResampler.Mitchell()),
         skia.Paint(AntiAlias=True))
     return out_surf.makeImageSnapshot(), nodes
+
+
+def get_reference_node(source):
+    """Return the first reference layer node in a document, or None."""
+    _, _, _, _, nodes = parse_document(source)
+    for node in nodes:
+        if node.kind == "reference":
+            return node
+    return None
+
+
+def compare_with_reference(scene_path, out_path, ref_override=None):
+    """Render scene (excluding reference) beside and overlaid on its reference image."""
+    with open(scene_path, encoding="utf-8") as handle:
+        src = handle.read()
+    w, h, _, _, _ = parse_document(src)
+    ref_node = get_reference_node(src)
+    ref_path = ref_override or (ref_node.ref_path if ref_node else None)
+    if not ref_path:
+        raise CelError("no reference layer in scene; pass --ref PATH")
+    if not os.path.isabs(ref_path) and not os.path.exists(ref_path):
+        cand = os.path.join(os.path.dirname(scene_path), ref_path)
+        if os.path.exists(cand):
+            ref_path = cand
+    ref_img = skia.Image.open(ref_path)
+    if ref_img is None:
+        raise OSError(f"cannot open reference image: {ref_path}")
+    rendered, _ = render_layers(src, scale=2)  # fast crisp compare
+    # 3-panel output: [reference | render | overlay]
+    pw, ph = w, h
+    gap = 12
+    out_w = pw * 3 + gap * 2
+    surf = skia.Surface(out_w, ph)
+    c = surf.getCanvas()
+    c.clear(skia.Color(26, 26, 30))
+    smooth_s = skia.SamplingOptions(skia.CubicResampler.Mitchell())
+    dst_ref = skia.Rect.MakeXYWH(0, 0, pw, ph)
+    dst_ren = skia.Rect.MakeXYWH(pw + gap, 0, pw, ph)
+    dst_ovr = skia.Rect.MakeXYWH((pw + gap) * 2, 0, pw, ph)
+    src_ref = skia.Rect.MakeWH(ref_img.width(), ref_img.height())
+    src_ren = skia.Rect.MakeWH(rendered.width(), rendered.height())
+    c.drawImageRect(ref_img, src_ref, dst_ref, smooth_s)
+    c.drawImageRect(rendered, src_ren, dst_ren, smooth_s)
+    c.drawImageRect(ref_img, src_ref, dst_ovr, smooth_s)
+    ovr_paint = skia.Paint(AntiAlias=True)
+    ovr_paint.setAlphaf(0.55)
+    c.drawImageRect(rendered, src_ren, dst_ovr, smooth_s, ovr_paint)
+    parent = os.path.dirname(out_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    data = surf.makeImageSnapshot().encodeToData(skia.EncodedImageFormat.kPNG, 100)
+    with open(out_path, "wb") as f:
+        f.write(bytes(data))
+    return out_path
 
 
 def list_layers(source):

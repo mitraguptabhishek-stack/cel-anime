@@ -1,0 +1,3 @@
+image $parts_dir/eyes/half_lidded_whites.png w=600 h=800
+image $parts_dir/eyes/half_lidded_iris.png w=600 h=800 tint=$eye_color
+image $parts_dir/eyes/half_lidded_lines.png w=600 h=800
